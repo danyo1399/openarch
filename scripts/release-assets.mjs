@@ -87,7 +87,7 @@ shasum -a 256 --check --ignore-missing SHA256SUMS      # macOS
 }
 
 if (isMain(import.meta.url)) {
-  const [folder, version, repository = process.env.GITHUB_REPOSITORY ?? "danyo1399/open-arch"] = process.argv.slice(2);
+  const [folder, version, repository = process.env.GITHUB_REPOSITORY ?? "danyo1399/openarch"] = process.argv.slice(2);
   if (!folder || !version) {
     console.error("Usage: node scripts/release-assets.mjs <folder> <version> [repository]");
     process.exit(1);

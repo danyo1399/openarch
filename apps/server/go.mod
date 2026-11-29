@@ -1,4 +1,4 @@
-module github.com/danyo1399/open-arch/apps/server
+module github.com/danyo1399/openarch/apps/server
 
 go 1.26.0
 

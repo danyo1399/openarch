@@ -49,7 +49,7 @@ const KEY = /^[A-Za-z0-9_-]{43}$/;
 export const shareServer: string | undefined = import.meta.env.VITE_SHARE_SERVER || undefined;
 
 /** Where links made in the desktop app open: the web designer, from VITE_SHARE_APP_URL when it was built. */
-export const PUBLIC_DESIGNER: string = import.meta.env.VITE_SHARE_APP_URL || "https://danyo1399.github.io/open-arch/";
+export const PUBLIC_DESIGNER: string = import.meta.env.VITE_SHARE_APP_URL || "https://danyo1399.github.io/openarch/";
 
 function base64url(bytes: Uint8Array): string {
   let binary = "";
