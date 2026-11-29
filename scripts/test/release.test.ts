@@ -47,7 +47,7 @@ describe("release assets", () => {
 
   it("writes checksums and notes, and lists the files to release", () => {
     const folder = folderWith([...built("1.2.0"), "builder-debug.yml"]);
-    const output = execFileSync("node", [script, folder, "1.2.0", "someone/open-arch"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const output = execFileSync("node", [script, folder, "1.2.0", "someone/openarch"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     expect(output.trim().split("\n")).toEqual([...built("1.2.0"), "SHA256SUMS"].map((n) => join(folder, n)));
     const sums = readFileSync(join(folder, "SHA256SUMS"), "utf8").trim().split("\n");
     expect(sums).toHaveLength(9);
@@ -55,7 +55,7 @@ describe("release assets", () => {
     expect(execFileSync("sha256sum", ["--check", "SHA256SUMS"], { cwd: folder, encoding: "utf8" })).toContain("open-arch-share-linux-x64.tar.gz: OK");
     const notes = readFileSync(join(folder, "notes.md"), "utf8");
     expect(notes).toContain("| `open-arch-1.2.0-setup.exe` | Windows: the installer |");
-    expect(notes).toContain("https://github.com/someone/open-arch/releases/download/v1.2.0/open-arch-share-linux-x64.tar.gz");
+    expect(notes).toContain("https://github.com/someone/openarch/releases/download/v1.2.0/open-arch-share-linux-x64.tar.gz");
   });
 
   it("refuses to release a folder that's missing a file", () => {
@@ -64,11 +64,11 @@ describe("release assets", () => {
   });
 
   it("names the release's files in its notes", () => {
-    const notes = releaseNotes(matchAssets(built("2.0.0-rc.1"), "2.0.0-rc.1"), "2.0.0-rc.1", "Someone/open-arch");
+    const notes = releaseNotes(matchAssets(built("2.0.0-rc.1"), "2.0.0-rc.1"), "2.0.0-rc.1", "Someone/openarch");
     expect(notes.startsWith("open-arch 2.0.0-rc.1.")).toBe(true);
     expect(notes).toContain("| `open-arch-share-macos-x64.tar.gz` | macOS on Intel |");
     // The image, in the registry's lower case, at this version.
     expect(notes).toContain("docker run -d -p 8787:8787 -v open-arch-share:/data ghcr.io/someone/open-arch-share:2.0.0-rc.1");
-    expect(imageName("danyo1399/open-arch")).toBe("ghcr.io/danyo1399/open-arch-share");
+    expect(imageName("danyo1399/openarch")).toBe("ghcr.io/danyo1399/open-arch-share");
   });
 });
