@@ -1,7 +1,7 @@
 import { applyOperations, buildWorkspace, type OpenArchDocument, type Operation } from "@open-arch/core";
 import { describe, expect, it } from "vitest";
 import type { Selection } from "../src/canvas/Canvas.js";
-import { followMenu, isSelected, menuOn, menuRenamesIn, menuThere, selectionFor, type MenuFor, type MenuRename, type NumberedPart } from "../src/canvas/diagramMenu.js";
+import { followMenu, isSelected, menuOn, menuRenamesIn, menuThere, selectionFor, type MenuFor, type MenuRename, type NumberedPart } from "../src/canvas/menuFollow.js";
 
 /** A flowchart in two lanes, a state view and an entity view, each with a note. */
 const doc: OpenArchDocument = {

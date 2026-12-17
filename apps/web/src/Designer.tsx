@@ -31,7 +31,7 @@ import { WireframeDiagram } from "./canvas/WireframeDiagram.js";
 import { StateDiagram } from "./canvas/StateDiagram.js";
 import { FlowchartDiagram } from "./canvas/FlowchartDiagram.js";
 import type { MenuHost } from "./canvas/DiagramMenu.js";
-import { followBlocks, followMenu, menuRenamesIn, menuThere, type MenuFor, type MenuRename } from "./canvas/diagramMenu.js";
+import { followBlocks, followMenu, menuRenamesIn, menuThere, type MenuFor, type MenuRename } from "./canvas/menuFollow.js";
 import { NotesOpener } from "./canvas/nodes.js";
 import { EntityDiagram } from "./canvas/EntityDiagram.js";
 import type { SnapControl } from "./canvas/snap.js";
@@ -215,7 +215,7 @@ export function Designer({ host, onClose, onHostChange, askFetch }: DesignerProp
   const clipboard = useRef<CanvasClipboard | null>(null);
   /** How many of them this render's IDs reflect. */
   const [renamesSeen, setRenamesSeen] = useState(0);
-  /** Every change to the workspace that a diagram's right-click menu follows (see diagramMenu.ts), in order, and how many of them this render reflects. */
+  /** Every change to the workspace that a diagram's right-click menu follows (see menuFollow.ts), in order, and how many of them this render reflects. */
   const menuRenames = useRef<MenuRename[]>([]);
   const [menuRenamesSeen, setMenuRenamesSeen] = useState(0);
   /** How many of them the latest render reflects, for an edit made with its IDs. */

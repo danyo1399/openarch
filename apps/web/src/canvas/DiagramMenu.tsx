@@ -2,14 +2,14 @@
  * A diagram's right-click menus: the one for a thing on the diagram, which the click selects, and
  * the one for the diagram itself, after a click on the background. What each offers is the
  * diagram's own; how one opens, follows what it's for and closes is here, the same for every
- * kind of view. See diagramMenu.ts for how what a menu is for is followed.
+ * kind of view. See menuFollow.ts for how what a menu is for is followed.
  */
 import type { ViewDef } from "@open-arch/core";
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { ContextMenu, menuPoint, type MenuItem } from "../panels/ContextMenu.js";
 import type { Point } from "./autoLayout.js";
 import type { Selection } from "./Canvas.js";
-import { followMenu, isSelected, menuOn, menuThere, selectionFor, type MenuFor, type MenuRename } from "./diagramMenu.js";
+import { followMenu, isSelected, menuOn, menuThere, selectionFor, type MenuFor, type MenuRename } from "./menuFollow.js";
 
 /** What a diagram's menus need from the designer, which hears every edit as it lands. */
 export interface MenuHost {

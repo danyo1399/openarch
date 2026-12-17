@@ -2,7 +2,7 @@ import { applyOperations, buildWorkspace, computeView, type ArchElement, type Op
 import { describe, expect, it } from "vitest";
 import { NODE_H, NODE_W, placeStickies, STICKY } from "../src/canvas/autoLayout.js";
 import { besideTargets, noteDropAt, noteDropOps, withFrame, type DrawnArrow } from "../src/canvas/Canvas.js";
-import { followBlocks, type MenuRename } from "../src/canvas/diagramMenu.js";
+import { followBlocks, type MenuRename } from "../src/canvas/menuFollow.js";
 import type { ElementFlowNode, StickyFlowNode } from "../src/canvas/nodes.js";
 import { distanceToRoute, edgePoint, midpoint, nearestOnOutline, stickyLine } from "../src/canvas/stickyLines.js";
 import { followRenames, renamesBetween, stickyChoices, stickyTargetFor } from "../src/model.js";
