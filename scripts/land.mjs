@@ -1,5 +1,5 @@
 // pnpm land: takes the branch checked out here to main (AGENTS.md, Review and merge). In order, it
-// brings the branch up to date with main, runs pnpm verify, has Claude review it, pushes it to
+// brings the branch up to date with main, runs pnpm verify, has pi review it, pushes it to
 // main, and tidies up the main checkout and the worktree. At anything that needs you, it stops and
 // says what to do next.
 import { spawn } from "node:child_process";
@@ -14,7 +14,7 @@ import { verify as runChecks } from "./verify.mjs";
 const USAGE = `pnpm land --task "<what the branch is for>" [--note "<your reply to the last review>"] [--keep-worktree]
 
 Takes the branch checked out here to main: rebases it onto origin/main, runs pnpm verify, has
-Claude review it, pushes it to main, then updates the main checkout and removes the worktree and
+pi review it, pushes it to main, then updates the main checkout and removes the worktree and
 the branch. --task is needed when the branch hasn't been approved yet. See AGENTS.md.`;
 
 /** Something that needs whoever is landing the branch. */
@@ -55,7 +55,7 @@ export const VERDICT_SCHEMA = {
 /**
  * The findings that must be fixed before the branch is merged: every one that isn't a suggestion.
  * One with a misspelled severity counts as a defect, so a slip can't let a branch through. One
- * with none at all doesn't get here: claudeReview refuses the whole answer (wellFormed).
+ * with none at all doesn't get here: piReview refuses the whole answer (wellFormed).
  */
 export const defects = (verdict) => (verdict.findings ?? []).filter((f) => f.severity !== "suggestion");
 
@@ -88,7 +88,7 @@ export function verdictFrom({ findings, summary }) {
  * The reviewer's tools only read files. With no shell, nothing it runs can write one (git diff and
  * git log can, with --output), so the change and its commits are handed to it as files instead.
  */
-const REVIEWER_TOOLS = ["Read", "Grep", "Glob"];
+const REVIEWER_TOOLS = ["read", "grep", "find", "ls"];
 
 /** Writes what the reviewer reads besides the code into `dir`: the change, its commits, and recent ones on main. */
 export function writeChange(cwd, dir) {
@@ -112,19 +112,36 @@ export function reviewPrompt({ branch, task, note, previous, change }) {
       "- suggestion: an improvement that isn't a defect, such as a clearer name, a simpler way, or a test for something that already works.",
       "If you're not sure whether something is a defect, it is one: the author can say why it isn't with --note. The branch is merged only if there are no defects, so don't call one a suggestion because it's small, rare, or could be fixed later. In summary, say what you checked, and whether the branch does what it's for.",
     ].join("\n"),
+    `Answer with a single JSON object and no other text, in this shape:\n${JSON.stringify(VERDICT_SCHEMA)}`,
   ].join("\n\n");
 }
 
-/** Reviews the branch with the claude CLI, on read-only tools. Resolves to its verdict. */
-export function claudeReview({ cwd, branch, task, note, previous, log }) {
+/** The verdict in the reviewer's last assistant message, as JSON, fences and prose around it allowed. */
+export function verdictFromText(text) {
+  const bare = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
+  return JSON.parse(bare);
+}
+
+/** Whether a pi run failed: a provider error, a stop before the end, an abort, or a cut-off answer. */
+export function runFailed(events, code) {
+  if (code !== 0) return true;
+  return events.some((e) => e.type === "error" || (e.type === "agent_settled" && e.aborted));
+}
+
+/** The reviewer's last assistant message's text, from pi's JSON events. Empty when there is none. */
+export function lastAssistantText(events) {
+  const last = [...events].reverse().find((e) => e.type === "message_end" && e.message?.role === "assistant");
+  return (last?.message?.content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("");
+}
+
+/** Reviews the branch with the pi CLI, on read-only tools, reading its verdict from its JSON events. */
+export function piReview({ cwd, branch, task, note, previous, log }) {
   const dir = mkdtempSync(join(tmpdir(), "open-arch-review-"));
   const change = join(dir, "change");
   writeChange(cwd, change);
-  const settings = join(dir, "settings.json");
-  // The reviewer's own hooks have nothing to do with a review.
-  writeFileSync(settings, JSON.stringify({ disableAllHooks: true, permissions: { allow: REVIEWER_TOOLS } }));
-  const args = ["-p", "--output-format", "json", "--no-session-persistence", "--permission-mode", "dontAsk", "--tools", REVIEWER_TOOLS.join(","), "--add-dir", change, "--settings", settings, "--json-schema", JSON.stringify(VERDICT_SCHEMA)];
-  const s = spawnArgs("claude", args);
+  // No extensions, MCP servers, skills or templates: only the review's own prompt and the repository.
+  const args = ["-p", "--mode", "json", "--no-session", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--tools", REVIEWER_TOOLS.join(",")];
+  const s = spawnArgs("pi", args);
   return new Promise((resolve, reject) => {
     const child = spawn(s.command, s.args, { cwd, shell: s.shell, stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
@@ -141,21 +158,25 @@ export function claudeReview({ cwd, branch, task, note, previous, log }) {
     };
     child.on("error", (error) => {
       done();
-      reject(error.code === "ENOENT" ? new Stop("pnpm land reviews with the claude CLI (Claude Code), and it isn't installed here.") : error);
+      reject(error.code === "ENOENT" ? new Stop("pnpm land reviews with the pi CLI, and it isn't installed here.") : error);
     });
     child.on("close", (code) => {
       done();
-      let result;
+      let verdict;
+      let why = "";
       try {
-        result = JSON.parse(out);
+        const events = out
+          .split("\n")
+          .filter((line) => line.trim())
+          .map((line) => JSON.parse(line));
+        const answer = verdictFromText(lastAssistantText(events));
+        if (runFailed(events, code)) why = err.trim() || `pi exited with ${code}`;
+        else if (!wellFormed(answer)) why = `pi's answer wasn't the shape VERDICT_SCHEMA asks for: ${lastAssistantText(events).slice(0, 500)}`;
+        else verdict = answer;
       } catch {
         // Reported below.
       }
-      const verdict = result?.structured_output;
-      if (code !== 0 || result?.is_error || !wellFormed(verdict)) {
-        const why = (typeof result?.result === "string" && result.result) || err || out;
-        return reject(new Stop(`The review didn't finish: ${why.trim() || `claude exited with ${code}`}`));
-      }
+      if (!verdict) return reject(new Stop(`The review didn't finish: ${why || out.slice(0, 500) || `pi exited with ${code}`}`));
       resolve(verdictFrom(verdict));
     });
     child.stdin.end(reviewPrompt({ branch, task, note, previous, change }));
@@ -222,9 +243,9 @@ function tidy({ root, branch, keepWorktree, log }) {
 
 /**
  * Lands the branch checked out in `cwd`. `review` and `verify` are the review and the checks:
- * Claude and pnpm verify, unless a test swaps them. Throws Stop when it needs someone.
+ * pi and pnpm verify, unless a test swaps them. Throws Stop when it needs someone.
  */
-export async function land({ cwd, task, note, keepWorktree = false, review = claudeReview, verify = runChecks, log = (m) => console.log(`\n[land] ${m}`) }) {
+export async function land({ cwd, task, note, keepWorktree = false, review = piReview, verify = runChecks, log = (m) => console.log(`\n[land] ${m}`) }) {
   const root = git(["rev-parse", "--show-toplevel"], cwd);
   const branch = git(["branch", "--show-current"], root);
   if (!branch) throw new Stop("Check out the branch you want to land first.");

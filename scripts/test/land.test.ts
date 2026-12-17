@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { pushedToMain } from "../git-hooks/open-arch-pre-push.mjs";
-import { claudeReview, defects, land, renderReview, reviewPrompt, Stop, VERDICT_SCHEMA, verdictFrom, wellFormed, writeChange } from "../land.mjs";
+import { defects, land, lastAssistantText, piReview, renderReview, reviewPrompt, runFailed, Stop, VERDICT_SCHEMA, verdictFrom, verdictFromText, wellFormed, writeChange } from "../land.mjs";
 import { approved, cmdArg, spawnArgs, verified } from "../lib.mjs";
 import { setupHooks } from "../setup-hooks.mjs";
 import { checks, onlyMarkdown } from "../verify.mjs";
@@ -73,7 +73,7 @@ function passing() {
   return {
     reviews,
     checked,
-    // The shape claudeReview gives, so a fake can't pass only because it has no findings.
+    // The shape piReview gives, so a fake can't pass only because it has no findings.
     review: async (args: unknown) => (reviews.push(args), verdictFrom({ findings: [], summary: "Looks right." })),
     verify: (root: string) => {
       checked.push(git(root, "rev-parse", "HEAD"));
@@ -372,7 +372,7 @@ describe("running commands", () => {
   it("runs .cmd files on Windows through the shell, with their arguments quoted for it, and anything else as it is", () => {
     const at = (file?: string) => ({ platform: "win32", find: () => file });
     expect(spawnArgs("pnpm", ["test"], at("C:\\node\\pnpm.cmd"))).toEqual({ command: "pnpm", args: [cmdArg("test")], shell: true });
-    expect(spawnArgs("claude", ["-p"], at("C:\\bin\\claude.exe"))).toEqual({ command: "C:\\bin\\claude.exe", args: ["-p"], shell: false });
+    expect(spawnArgs("pi", ["-p"], at("C:\\bin\\pi.exe"))).toEqual({ command: "C:\\bin\\pi.exe", args: ["-p"], shell: false });
     expect(spawnArgs("missing", ["x"], at(undefined))).toEqual({ command: "missing", args: ["x"], shell: false });
     expect(spawnArgs("C:\\node\\node.exe", ["x"], at("never asked"))).toEqual({ command: "C:\\node\\node.exe", args: ["x"], shell: false });
     expect(spawnArgs("pnpm", ['{"a":1}'], { platform: "linux" })).toEqual({ command: "pnpm", args: ['{"a":1}'], shell: false });
@@ -423,29 +423,71 @@ describe("running commands", () => {
     }
   });
 
-  it.skipIf(process.platform === "win32")("reads the claude CLI's answer, and refuses one it can't read", async () => {
+  it.skipIf(process.platform === "win32")("reads the pi CLI's answer from its events, and refuses one it can't read", async () => {
     const { worktree } = repos();
-    const bin = mkdtempSync(join(tmpdir(), "open-arch-claude-"));
-    // A stand-in for the CLI: it reads the prompt, then answers with what's in answer.json.
-    writeFileSync(join(bin, "claude"), `#!/bin/sh\ncat > /dev/null\ncat "${join(bin, "answer.json")}"\n`, { mode: 0o755 });
-    const stub = (answer: unknown) => writeFileSync(join(bin, "answer.json"), JSON.stringify({ is_error: false, structured_output: answer }));
+    const bin = mkdtempSync(join(tmpdir(), "open-arch-pi-"));
+    // A stand-in for the CLI: it reads the prompt, prints the events in answer.jsonl, and exits as exit says.
+    writeFileSync(join(bin, "pi"), `#!/bin/sh\ncat > /dev/null\ncat "${join(bin, "answer.jsonl")}" 2>/dev/null\n[ -f "${join(bin, "exit")}" ] && exit "$(cat "${join(bin, "exit")}")"\nexit 0\n`, { mode: 0o755 });
+    const settled = JSON.stringify({ type: "agent_settled", aborted: false });
+    const stub = (text: string) =>
+      writeFileSync(
+        join(bin, "answer.jsonl"),
+        [JSON.stringify({ type: "message_end", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text }] } }), settled].join("\n") + "\n",
+      );
+    rmSync(join(bin, "exit"), { force: true });
     const path = process.env.PATH;
     process.env.PATH = `${bin}:${path}`;
     try {
       const args = { cwd: worktree, branch: "feature", task: "Add b", log: () => {} };
-      stub({ findings: [{ severity: "defect", file: "b.txt", problem: "b breaks.", why: "It's wrong." }], summary: "Adds b." });
-      expect(await claudeReview(args)).toMatchObject({ approved: false, report: expect.stringContaining("Must be fixed:\n1. b.txt: b breaks.") });
-      stub({ findings: [{ severity: "suggestion", file: "b.txt", problem: "Name.", why: "Short." }], summary: "Adds b." });
-      expect(await claudeReview(args)).toMatchObject({ approved: true });
+      stub(JSON.stringify({ findings: [{ severity: "defect", file: "b.txt", problem: "b breaks.", why: "It's wrong." }], summary: "Adds b." }));
+      expect(await piReview(args)).toMatchObject({ approved: false, report: expect.stringContaining("Must be fixed:\n1. b.txt: b breaks.") });
+      stub(JSON.stringify({ findings: [{ severity: "suggestion", file: "b.txt", problem: "Name.", why: "Short." }], summary: "Adds b." }));
+      expect(await piReview(args)).toMatchObject({ approved: true });
+      // Prose and fences around the JSON don't hide a verdict.
+      stub(`Here it is:\n\n\`\`\`json\n${JSON.stringify({ findings: [], summary: "Adds b." })}\n\`\`\``);
+      expect(await piReview(args)).toMatchObject({ approved: true });
       // A finding with no severity isn't an answer to land on.
-      stub({ findings: [{ file: "b.txt", problem: "b breaks.", why: "It's wrong." }], summary: "Adds b." });
-      await expect(claudeReview(args)).rejects.toThrow("The review didn't finish");
-      stub({ approved: true, report: "Fine." });
-      await expect(claudeReview(args)).rejects.toThrow("The review didn't finish");
+      stub(JSON.stringify({ findings: [{ file: "b.txt", problem: "b breaks.", why: "It's wrong." }], summary: "Adds b." }));
+      await expect(piReview(args)).rejects.toThrow("The review didn't finish");
+      stub(JSON.stringify({ approved: true, report: "Fine." }));
+      await expect(piReview(args)).rejects.toThrow("The review didn't finish");
+      // An aborted run isn't a review, whatever it said.
+      stub(JSON.stringify({ findings: [], summary: "Adds b." }));
+      writeFileSync(join(bin, "answer.jsonl"), readFileSync(join(bin, "answer.jsonl"), "utf8").replace('"aborted":false', '"aborted":true'));
+      await expect(piReview(args)).rejects.toThrow("The review didn't finish");
+      rmSync(join(bin, "answer.jsonl"));
+      await expect(piReview(args)).rejects.toThrow("The review didn't finish");
+      writeFileSync(join(bin, "exit"), "1");
+      stub(JSON.stringify({ findings: [], summary: "Adds b." }));
+      await expect(piReview(args)).rejects.toThrow("The review didn't finish");
     } finally {
       process.env.PATH = path;
       rmSync(bin, { recursive: true, force: true });
     }
+  });
+
+  it("reads the verdict out of the reviewer's answer, fences and prose around it", () => {
+    const answer = { findings: [], summary: "s" };
+    expect(verdictFromText(JSON.stringify(answer))).toEqual(answer);
+    expect(verdictFromText(`Sure!\n\`\`\`json\n${JSON.stringify(answer)}\n\`\`\`\nDone.`)).toEqual(answer);
+    expect(() => verdictFromText("No JSON here.")).toThrow();
+  });
+
+  it("counts a pi run as failed on an error event, an abort, or a nonzero exit", () => {
+    const ok = [{ type: "message_end", message: { role: "assistant" } }, { type: "agent_settled", aborted: false }];
+    expect(runFailed(ok, 0)).toBe(false);
+    expect(runFailed([...ok, { type: "error" }], 0)).toBe(true);
+    expect(runFailed([{ type: "agent_settled", aborted: true }], 0)).toBe(true);
+    expect(runFailed(ok, 1)).toBe(true);
+  });
+
+  it("takes the reviewer's last assistant message's text, and only that message's text", () => {
+    const events = [
+      { type: "message_end", message: { role: "assistant", content: [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "first" }] } },
+      { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "final " }, { type: "text", text: "answer" }] } },
+    ];
+    expect(lastAssistantText(events)).toBe("final answer");
+    expect(lastAssistantText([])).toBe("");
   });
 
   it("asks the reviewer for findings, not a verdict, and approves only with no defects", () => {

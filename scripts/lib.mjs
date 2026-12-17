@@ -24,7 +24,7 @@ const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
 /**
  * An argument quoted for cmd.exe running a .cmd or .bat file, which reads it twice: once for the
  * command line and again for the file's %*. cross-spawn quotes the same way, though it escapes
- * twice only for shims in node_modules/.bin; pnpm.cmd and claude.cmd, from npm or corepack, are
+ * twice only for shims in node_modules/.bin; pnpm.cmd and pi.cmd, from npm or corepack, are
  * shims too, wherever they are.
  */
 export function cmdArg(arg) {
@@ -33,7 +33,7 @@ export function cmdArg(arg) {
 }
 
 /**
- * How to spawn a command. On Windows, pnpm, and claude when npm installed it, are .cmd files,
+ * How to spawn a command. On Windows, pnpm, and pi when npm installed it, are .cmd files,
  * which only run through the shell, so their arguments are quoted for it. Anything else runs as it is.
  */
 export function spawnArgs(command, args, { platform = process.platform, find = findOnPath } = {}) {
