@@ -116,16 +116,35 @@ export function reviewPrompt({ branch, task, note, previous, change }) {
   ].join("\n\n");
 }
 
-/** The verdict in the reviewer's last assistant message, as JSON, fences and prose around it allowed. */
+/** The verdict in the reviewer's last assistant message, as JSON: the whole text, a fenced block, or the braces' span, whichever parses. Throws when nothing does. */
 export function verdictFromText(text) {
-  const bare = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
-  return JSON.parse(bare);
+  const fenced = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)].map((m) => m[1].trim());
+  const open = text.indexOf("{");
+  const close = text.lastIndexOf("}");
+  const attempts = [text.trim(), ...fenced, ...(open !== -1 && close > open ? [text.slice(open, close + 1)] : [])];
+  for (const attempt of attempts) {
+    try {
+      return JSON.parse(attempt);
+    } catch {
+      // Try the next one.
+    }
+  }
+  throw new SyntaxError("the reviewer's answer holds no JSON object");
 }
 
-/** Whether a pi run failed: a provider error, a stop before the end, an abort, or a cut-off answer. */
-export function runFailed(events, code) {
-  if (code !== 0) return true;
-  return events.some((e) => e.type === "error" || (e.type === "agent_settled" && e.aborted));
+/**
+ * What made a pi run fail to review, or undefined when it finished. pi exits 0 on a failed, aborted
+ * or cut-off answer in JSON mode, so the events say: an abort, no assistant message, or a last
+ * assistant message that didn't end with "stop" (a provider error, "error"; a cut-off answer,
+ * "length"). The exit status still catches a pi that died before answering.
+ */
+export function runFailure(events, code) {
+  if (events.some((e) => e.type === "agent_settled" && e.aborted)) return "pi aborted the run";
+  const last = [...events].reverse().find((e) => e.type === "message_end" && e.message?.role === "assistant");
+  if (!last) return "pi produced no assistant message";
+  if (last.message.stopReason !== "stop") return `pi's answer ended with stop reason ${JSON.stringify(last.message.stopReason ?? "none")}`;
+  if (code !== 0) return `pi exited with ${code}`;
+  return undefined;
 }
 
 /** The reviewer's last assistant message's text, from pi's JSON events. Empty when there is none. */
@@ -169,14 +188,22 @@ export function piReview({ cwd, branch, task, note, previous, log }) {
           .split("\n")
           .filter((line) => line.trim())
           .map((line) => JSON.parse(line));
-        const answer = verdictFromText(lastAssistantText(events));
-        if (runFailed(events, code)) why = err.trim() || `pi exited with ${code}`;
-        else if (!wellFormed(answer)) why = `pi's answer wasn't the shape VERDICT_SCHEMA asks for: ${lastAssistantText(events).slice(0, 500)}`;
+        const text = lastAssistantText(events);
+        const failure = runFailure(events, code);
+        let answer;
+        try {
+          answer = verdictFromText(text);
+        } catch {
+          // Reported below.
+        }
+        if (failure) why = `${failure}${err.trim() ? `: ${err.trim().slice(0, 500)}` : ""}`;
+        else if (!answer) why = `the reviewer's answer held no JSON object: ${text.slice(0, 500)}`;
+        else if (!wellFormed(answer)) why = `pi's answer wasn't the shape VERDICT_SCHEMA asks for: ${text.slice(0, 500)}`;
         else verdict = answer;
       } catch {
         // Reported below.
       }
-      if (!verdict) return reject(new Stop(`The review didn't finish: ${why || out.slice(0, 500) || `pi exited with ${code}`}`));
+      if (!verdict) return reject(new Stop(`The review didn't finish: ${why || err.trim() || out.slice(0, 500) || `pi exited with ${code}`}`));
       resolve(verdictFrom(verdict));
     });
     child.stdin.end(reviewPrompt({ branch, task, note, previous, change }));

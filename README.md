@@ -529,7 +529,7 @@ Run every check a change must pass before it's merged, the same ones as CI (see 
 pnpm verify
 ```
 
-Have a branch reviewed by Claude, checked, and merged into `main`, from its worktree (see [AGENTS.md](AGENTS.md#review-and-merge)):
+Have a branch reviewed by pi, checked, and merged into `main`, from its worktree (see [AGENTS.md](AGENTS.md#review-and-merge)):
 
 ```bash
 pnpm land --task "<what the branch is for>"

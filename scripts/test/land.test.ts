@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { pushedToMain } from "../git-hooks/open-arch-pre-push.mjs";
-import { defects, land, lastAssistantText, piReview, renderReview, reviewPrompt, runFailed, Stop, VERDICT_SCHEMA, verdictFrom, verdictFromText, wellFormed, writeChange } from "../land.mjs";
+import { defects, land, lastAssistantText, piReview, renderReview, reviewPrompt, runFailure, Stop, VERDICT_SCHEMA, verdictFrom, verdictFromText, wellFormed, writeChange } from "../land.mjs";
 import { approved, cmdArg, spawnArgs, verified } from "../lib.mjs";
 import { setupHooks } from "../setup-hooks.mjs";
 import { checks, onlyMarkdown } from "../verify.mjs";
@@ -400,6 +400,9 @@ describe("running commands", () => {
     expect(prompt).toContain("What it's for:\nFix the bug");
     expect(prompt).toContain("at abcdef1, found defects:\nFinding 1");
     expect(prompt).toContain("The author's reply to that review:\nThat finding is wrong.");
+    // The answer's shape is only asked for, since pi can't constrain it: the line and the schema must both be there.
+    expect(prompt).toContain("Answer with a single JSON object and no other text");
+    expect(prompt).toContain(JSON.stringify(VERDICT_SCHEMA));
     expect(reviewPrompt({ branch: "fix", task: "Fix the bug", change: "/tmp/x" })).not.toContain("last review");
     expect(reviewPrompt({ branch: "fix", task: "Fix the bug", note: "The name is on purpose.", change: "/tmp/x" })).toContain("A note from the author:\nThe name is on purpose.");
   });
@@ -470,15 +473,20 @@ describe("running commands", () => {
     const answer = { findings: [], summary: "s" };
     expect(verdictFromText(JSON.stringify(answer))).toEqual(answer);
     expect(verdictFromText(`Sure!\n\`\`\`json\n${JSON.stringify(answer)}\n\`\`\`\nDone.`)).toEqual(answer);
+    // Braces in the prose don't break the fenced block.
+    expect(verdictFromText(`I checked { everything }:\n\`\`\`\n${JSON.stringify(answer)}\n\`\`\``)).toEqual(answer);
+    // Without fences, the span from the first brace to the last.
+    expect(verdictFromText(`Sure: ${JSON.stringify(answer)} — that's all.`)).toEqual(answer);
     expect(() => verdictFromText("No JSON here.")).toThrow();
   });
 
-  it("counts a pi run as failed on an error event, an abort, or a nonzero exit", () => {
-    const ok = [{ type: "message_end", message: { role: "assistant" } }, { type: "agent_settled", aborted: false }];
-    expect(runFailed(ok, 0)).toBe(false);
-    expect(runFailed([...ok, { type: "error" }], 0)).toBe(true);
-    expect(runFailed([{ type: "agent_settled", aborted: true }], 0)).toBe(true);
-    expect(runFailed(ok, 1)).toBe(true);
+  it("counts a pi run as failed on an abort, a bad stop reason, no answer, or a nonzero exit", () => {
+    const said = (stopReason: string) => [{ type: "message_end", message: { role: "assistant", stopReason } }, { type: "agent_settled", aborted: stopReason === "aborted" }];
+    expect(runFailure(said("stop"), 0)).toBeUndefined();
+    // pi exits 0 on a failed, aborted or cut-off answer in JSON mode, so the stop reason is what says so.
+    for (const bad of ["error", "length", "aborted"]) expect(runFailure(said(bad), 0)).toContain(bad === "aborted" ? "aborted" : bad);
+    expect(runFailure([], 0)).toContain("no assistant message");
+    expect(runFailure(said("stop"), 1)).toContain("exited with 1");
   });
 
   it("takes the reviewer's last assistant message's text, and only that message's text", () => {
